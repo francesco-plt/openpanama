@@ -1,0 +1,191 @@
+namespace openpanama
+
+const USAGE: str = """
+openpanama — search shadow library and torrent catalogues for ebooks
+
+usage: openpanama [options] <query>
+
+options:
+  --config <path>   sources file (default: $$OPENPANAMA_CONFIG or ./sources.json)
+  --timeout <sec>   per-mirror curl budget (default: 10)
+  --lang <code>     language substituted in {lang} templates (default: it)
+  --limit <n>       override max_results for every source
+  --insecure        pass -k to curl (ignore self-signed certificates)
+  --json            machine-readable output
+  -h, --help        show this help
+
+environment:
+  OPENPANAMA_PROXY  HTTP proxy passed to curl (-x), e.g. http://127.0.0.1:8080
+  HTTPS_PROXY, ALL_PROXY  also honoured by curl directly
+"""
+
+struct Options {
+    query: str = "",
+    config: str = "",
+    timeout: u64 = 10,
+    limit: u64 = 0,
+    lang: str = "it",
+    insecure: bool = false,
+    json: bool = false,
+    help: bool = false,
+}
+
+fn parse_options(args: Vec<str>) -> Result<Options, str> {
+    let o = Options {}
+    let parts = Vec.new<str>()
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--config" || a == "--timeout" || a == "--lang" || a == "--limit" {
+            if i + 1 >= args.len() {
+                return .Err("missing value after $a")
+            }
+            let v = args[i + 1]
+            if a == "--config" {
+                o.config = v.clone()
+            } else if a == "--timeout" {
+                o.timeout = std.num.parse_u64(v) ?? 0
+                if o.timeout == 0 {
+                    return .Err("--timeout expects a positive number of seconds")
+                }
+            } else if a == "--limit" {
+                o.limit = std.num.parse_u64(v) ?? 0
+                if o.limit == 0 {
+                    return .Err("--limit expects a positive number")
+                }
+            } else if a == "--lang" {
+                o.lang = v.clone()
+            }
+            i += 2
+            continue
+        }
+        if a == "--json" {
+            o.json = true
+        } else if a == "--insecure" {
+            o.insecure = true
+        } else if a == "-h" || a == "--help" {
+            o.help = true
+        } else if a.starts_with("-") {
+            return .Err("unknown option: $a")
+        } else {
+            parts.push(a.clone())
+        }
+        i += 1
+    }
+    o.query = std.text.join(parts, " ").trim().clone()
+    .Ok(o)
+}
+
+fn load_config(path: str) -> Result<Config, str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.len() == 0 {
+        return .Err("cannot read config file: $path (run from the repo root or pass --config)")
+    }
+    match parse_config(text) {
+        .Ok(c) => {
+            if c.sources.len() == 0 {
+                return .Err("config $path has no sources")
+            }
+            .Ok(c)
+        },
+        .Err(e) => .Err("$path: $e"),
+    }
+}
+
+fn render_text(query: str, outcomes: Vec<Outcome>) -> str {
+    let out = ""
+    let ok_count: u64 = 0
+    let hit_count: u64 = 0
+    for i in 0..outcomes.len() {
+        let o = outcomes[i]
+        if o.ok {
+            ok_count += 1
+            hit_count += o.hits.len()
+        }
+    }
+    out.push("openpanama · \"${query}\" · ${ok_count}/${outcomes.len()} sources answered · ${hit_count} hits\n")
+    for i in 0..outcomes.len() {
+        let o = outcomes[i]
+        if o.ok {
+            out.push("\n[OK] ${o.name}  (${o.mirror})\n")
+            for j in 0..o.hits.len() {
+                let h = o.hits[j]
+                out.push("  ${j + 1}. ${h.title}\n     ${h.link}\n")
+                if h.magnet.len() > 0 && h.magnet != h.link {
+                    out.push("     ${h.magnet}\n")
+                }
+            }
+        } else {
+            out.push("\n[FAIL] ${o.name}\n")
+            out.push("  tried: ${o.note}\n")
+            if o.search_url.len() > 0 {
+                out.push("  open manually: ${o.search_url}\n")
+            }
+        }
+    }
+    out
+}
+
+fn run(o: Options) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks, Fetcher } {
+    let config_path = if o.config.len() > 0 {
+        o.config.clone()
+    } else {
+        std.sys.Env.var("OPENPANAMA_CONFIG") ?? "sources.json"
+    }
+    let cfg = match load_config(config_path) {
+        .Ok(c) => c,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("openpanama: $e")
+            return 2
+        },
+    }
+    let sources = cfg.sources
+    if o.limit > 0 {
+        for i in 0..sources.len() {
+            sources[i].max_results = o.limit
+        }
+    }
+    let query = o.query.clone()
+    let lang = o.lang.clone()
+    let outcomes = std.tasks.par_map<Source, Outcome>(sources.view_of(), { src => search_source(src, query, lang) })
+    let text = if o.json {
+        "${std.json.encode(outcomes)}\n"
+    } else {
+        render_text(o.query.clone(), outcomes.clone())
+    }
+    std.sys.Stdio.write_out(text) ?? ()
+    let any_ok = false
+    for i in 0..outcomes.len() {
+        if outcomes[i].ok {
+            any_ok = true
+        }
+    }
+    if any_ok { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let args = std.os.args()
+    let opts = match parse_options(args) {
+        .Ok(o) => o,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("openpanama: $e")
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        },
+    }
+    if opts.help {
+        std.sys.Stdio.write_out(USAGE) ?? ()
+        return 0
+    }
+    if opts.query.len() == 0 {
+        std.sys.Stdio.eprintln("openpanama: a query is required\n\n${USAGE}")
+        return 2
+    }
+    let timeout = opts.timeout.clone()
+    let proxy = std.sys.Env.var("OPENPANAMA_PROXY") ?? ""
+    let insecure = opts.insecure
+    let status = provide { std.tasks.PoolTasks, Fetcher.Curl(timeout, proxy, insecure) } {
+        run(opts)
+    }
+    status
+}

@@ -1,0 +1,169 @@
+namespace openpanama
+
+@derive(std.Json)
+pub struct Hit {
+    pub title: str,
+    pub link: str,
+    pub magnet: str,
+}
+
+/// What one source produced. `ok == false` always carries a human-readable
+/// `note` explaining every mirror that was tried and how it failed.
+@derive(std.Json)
+pub struct Outcome {
+    pub name: str,
+    pub ok: bool,
+    pub mirror: str,
+    pub search_url: str,
+    pub hits: Vec<Hit>,
+    pub note: str,
+}
+
+pub fn Outcome.failed_with(name: str, search_url: str, note: str) -> Outcome {
+    Outcome { name: name.clone(), ok: false, mirror: "", search_url: search_url.clone(), hits: [], note: note.clone() }
+}
+
+pub fn urlencode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes = std.bytes.of_str(s)
+    let v = bytes.view_of()
+    for i in 0..v.len() {
+        let b = v[i]
+        let plain = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 46 || b == 126
+        if plain {
+            out.push_byte(b)
+        } else if b == 32 {
+            out.push_byte(43)
+        } else {
+            out.push_byte(37)
+            out.push_byte(hex_digit(b >> 4))
+            out.push_byte(hex_digit(b & 15))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn hex_digit(n: u8) -> u8 {
+    if n < 10 { 48 + n } else { 55 + n }
+}
+
+fn trim_trailing_slashes(base: str) -> str {
+    let b = base.trim()
+    while b.len() > 0 && b.ends_with("/") {
+        b = b[0..b.len() - 1].clone()
+    }
+    b
+}
+
+pub fn join_url(base: str, path: str) -> str {
+    let b = trim_trailing_slashes(base)
+    let p = path.trim()
+    if p.len() == 0 {
+        return b
+    }
+    if p.starts_with("http") || p.starts_with("magnet:") {
+        return p.clone()
+    }
+    if p.starts_with("/") {
+        "${b}${p}"
+    } else {
+        "${b}/${p}"
+    }
+}
+
+fn compile(rx: str) -> Result<regex.Matcher, str> {
+    match try regex.Matcher.compile(rx, regex.CompileOptions {}) {
+        .Ok(m) => .Ok(m),
+        .Err(_) => .Err("invalid regex"),
+    }
+}
+
+fn anti_bot_hint(body: str) -> str {
+    if body.contains("Sito Illegale") || body.contains("AGCOM") {
+        " (AGCOM DNS block page: your resolver is hijacked; switch DNS/VPN)"
+    } else if body.contains("Just a moment") || body.contains("security verification") || body.contains("cf-chl") {
+        " (anti-bot challenge; a browser could pass it)"
+    } else if body.contains("Domain For Sale") || body.contains("domain is for sale") || body.contains("abovedomains") {
+        " (parked domain, not the site)"
+    } else if body.contains("held") && body.contains("shut") {
+        " (site notice instead of results)"
+    } else {
+        ""
+    }
+}
+
+/// Query one source across all of its mirrors. Never fails: any problem ends
+/// up in `Outcome.note`, so one broken source can't stop the others.
+pub fn search_source(src: Source, q: str, lang: str) -> Outcome needs { Fetcher } {
+    let lang_code = if src.lang_code.len() > 0 { src.lang_code.clone() } else { lang }
+    let path = src.search.replace("{q}", urlencode(q)).replace("{lang}", urlencode(lang_code))
+    let first_url = ""
+    let item_rx = match compile(src.item_regex) {
+        .Ok(m) => m,
+        .Err(e) => return Outcome.failed_with(src.name.clone(), "", "config error: item_regex $e"),
+    }
+    let magnet_rx: Option<regex.Matcher> = if src.magnet_regex.trim().len() > 0 {
+        match compile(src.magnet_regex) {
+            .Ok(m) => Option.Some(m),
+            .Err(e) => return Outcome.failed_with(src.name.clone(), "", "config error: magnet_regex $e"),
+        }
+    } else {
+        Option.None
+    }
+    let errors = Vec.new<str>()
+    for i in 0..src.mirrors.len() {
+        let mirror = src.mirrors[i].trim()
+        let url = join_url(mirror, path.clone())
+        if first_url.len() == 0 {
+            first_url = url.clone()
+        }
+        let r = Fetcher.get(url.clone())
+        if r.status == 0 {
+            errors.push("${mirror}: ${r.error}")
+            continue
+        }
+        if r.status != 200 {
+            errors.push("${mirror}: HTTP ${r.status}${anti_bot_hint(r.body)}")
+            continue
+        }
+        let caps = item_rx.captures_all(r.body)
+        let hits = Vec.new<Hit>()
+        for c in caps {
+            if hits.len() >= src.max_results {
+                break
+            }
+            let title_raw = c.text(r.body, src.title_group) ?? ""
+            let link_raw = c.text(r.body, src.link_group) ?? ""
+            if title_raw.trim().len() == 0 {
+                continue
+            }
+            let link = ""
+            if link_raw.len() > 0 {
+                if link_raw.starts_with("http") || link_raw.starts_with("magnet:") {
+                    link = link_raw.clone()
+                } else if src.link_prefix.trim().len() == 0 || src.link_prefix.trim() == "@mirror" {
+                    link = join_url(mirror, link_raw.clone())
+                } else {
+                    link = "${src.link_prefix}${link_raw}"
+                }
+            }
+            let magnet = ""
+            if magnet_rx is .Some(mrx) {
+                let whole = c.text(r.body, 0) ?? ""
+                if mrx.captures(whole) is .Some(mc) {
+                    magnet = mc.text(whole, 0) ?? ""
+                }
+            }
+            if link.len() == 0 {
+                link = magnet.clone()
+            }
+            hits.push(Hit { title: title_raw.trim().clone(), link, magnet })
+        }
+        if hits.len() > 0 {
+            return Outcome { name: src.name.clone(), ok: true, mirror: mirror.clone(), search_url: url, hits, note: "" }
+        }
+        errors.push("${mirror}: HTTP 200 but 0 results parsed${anti_bot_hint(r.body)}")
+    }
+    let note = std.text.join(errors, "; ")
+    Outcome.failed_with(src.name.clone(), first_url, if note.len() > 0 { note } else { "no mirrors configured" })
+}

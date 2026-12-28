@@ -1,0 +1,134 @@
+{
+  "sources": [
+    {
+      "name": "LibGen",
+      "mirrors": [
+        "https://libgen.is",
+        "https://libgen.rs",
+        "https://libgen.st",
+        "https://libgen.li"
+      ],
+      "search": "/search.php?req={q}&res=25&lg_topic=libgen&open=0&view=simple&phrase=1&column=def",
+      "item_regex": "href=\"(book/index\\.php\\?md5=[0-9a-f]+)\"[^>]*>([^<]+)</a>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    },
+    {
+      "name": "LibGen (li)",
+      "mirrors": [
+        "https://libgen.li"
+      ],
+      "search": "/index.php?req={q}",
+      "item_regex": "href=\"(index\\.php\\?md5=[0-9a-f]+)\"[^>]*>([^<]+)</a>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    },
+    {
+      "name": "Z-Library",
+      "mirrors": [
+        "https://z-library.ec",
+        "https://zlib.bz",
+        "https://article.sk",
+        "https://z-library.sk",
+        "https://1lib.sk",
+        "https://z-lib.fm",
+        "https://z-lib.sk"
+      ],
+      "search": "/s/{q}",
+      "item_regex": "href=\"(/book/[^\"]+)\"[^>]*>([^<]+)</a>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    },
+    {
+      "name": "Anna's Archive",
+      "mirrors": [
+        "https://annas-archive.gl",
+        "https://annas-archive.gd",
+        "https://annas-archive.pk",
+        "https://annas-archive.org",
+        "https://annas-archive.se"
+      ],
+      "search": "/search?q={q}&lang={lang}",
+      "item_regex": "(?s)href=\"(/md5/[a-f0-9]{32})\"[^>]*>.{0,500}?<div[^>]*>([^<>]{3,200})</div>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    },
+    {
+      "name": "Archive.org (ITA)",
+      "mirrors": [
+        "https://archive.org"
+      ],
+      "search": "/advancedsearch.php?q=title%3A%28{q}%29+AND+language%3A%28{lang}%29&fl%5B%5D=identifier&fl%5B%5D=title&rows=5&output=json",
+      "lang_code": "ita",
+      "item_regex": "\"identifier\":\"([^\"]+)\",\"title\":\"([^\"]+)\"",
+      "link_group": 1,
+      "title_group": 2,
+      "link_prefix": "https://archive.org/details/",
+      "max_results": 5
+    },
+    {
+      "name": "LiberLiber",
+      "mirrors": [
+        "https://liberliber.it"
+      ],
+      "search": "/?s={q}",
+      "item_regex": "<h2 class=\"entry-title[^\"]*\"><a href=\"([^\"]+)\">([^<]+)</a>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    },
+    {
+      "name": "1337x (E-books)",
+      "mirrors": [
+        "https://1337x.to",
+        "https://1337x.st",
+        "https://x1337x.cc",
+        "https://x1337x.ws",
+        "https://x1337x.eu",
+        "https://1337x.is",
+        "https://1337x.gd"
+      ],
+      "search": "/search/{q}/1/",
+      "item_regex": "href=\"(/torrent/[0-9]+/[^\"]+)\"[^>]*>([^<]+)</a>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    },
+    {
+      "name": "The Pirate Bay",
+      "mirrors": [
+        "https://thepiratebay10.xyz",
+        "https://thepiratebay.xyz",
+        "https://thepiratebay10.org",
+        "https://tpb.re",
+        "https://thepibay.site",
+        "https://thepibay.online",
+        "https://piratebay.live",
+        "https://thepiratebay0.org",
+        "https://thehiddenbay.com",
+        "https://www1.thepiratebay3.to"
+      ],
+      "search": "/search/{q}/1/99/601",
+      "item_regex": "(?s)<a href=\"([^\"]*/torrent/[0-9]+/[^\"]+)\" title=\"Details for [^\"]*\">([^<]+)</a>.{0,400}?<a href=\"(magnet:\\?xt=urn:btih:[^\"]+)\"",
+      "link_group": 1,
+      "title_group": 2,
+      "magnet_regex": "magnet:\\?xt=urn:btih:[^\"&]+",
+      "max_results": 5
+    },
+    {
+      "name": "MIRCrew (ITA tracker)",
+      "mirrors": [
+        "https://mircrew-releases.org"
+      ],
+      "search": "/?s={q}",
+      "item_regex": "<h2 class=\"[^\"]*entry-title[^\"]*\"><a href=\"([^\"]+)\"[^>]*>([^<]+)</a>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    }
+  ]
+}

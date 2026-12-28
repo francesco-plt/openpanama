@@ -1,0 +1,6 @@
+Package {
+    name: "openpanama"
+    version: "0.1.0"
+    entry: "openpanama.main"
+    deps: [Dep { name: "regex", source: .Blood }]
+}

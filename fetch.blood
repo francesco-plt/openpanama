@@ -1,0 +1,100 @@
+namespace openpanama
+
+/// Result of one HTTP GET. `status` is 0 when the transport itself failed.
+pub struct FetchOutcome {
+    pub status: u64,
+    pub body: str,
+    pub error: str,
+}
+
+/// The only side effect of the searcher: fetch one URL. `provide` swaps it
+/// for a stub in tests, so the test suite never touches the network.
+pub shareable service Fetcher {
+    fn get(url: str) -> FetchOutcome
+}
+
+/// Bundle descriptor for an outcome with a transport error.
+pub fn FetchOutcome.failed(msg: str) -> FetchOutcome {
+    FetchOutcome { status: 0, body: "", error: msg.clone() }
+}
+
+/// Fetch through `curl`: robust TLS, redirects, gzip and `*_PROXY` environment
+/// variables. `seconds` is the wall-clock budget per attempt.
+pub layer Fetcher.Curl(seconds: u64, proxy: str, insecure: bool): Fetcher needs { std.sys.Process } {
+    fn get(url: str) -> FetchOutcome {
+        let cmd = std.sys.command("curl")
+        std.sys.arg(mut cmd, "-sS")
+        std.sys.arg(mut cmd, "-L")
+        std.sys.arg(mut cmd, "--compressed")
+        std.sys.arg(mut cmd, "-A")
+        std.sys.arg(mut cmd, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+        std.sys.arg(mut cmd, "--connect-timeout")
+        std.sys.arg(mut cmd, "5")
+        std.sys.arg(mut cmd, "-m")
+        std.sys.arg(mut cmd, "${seconds}")
+        std.sys.arg(mut cmd, "-w")
+        std.sys.arg(mut cmd, "\n__OPENPANAMA_STATUS__%{http_code}")
+        if proxy.trim().len() > 0 {
+            std.sys.arg(mut cmd, "-x")
+            std.sys.arg(mut cmd, proxy.trim())
+        }
+        if insecure {
+            std.sys.arg(mut cmd, "-k")
+        }
+        std.sys.arg(mut cmd, url)
+        let out = try { std.sys.Process.run(cmd)? } catch {
+            std.sys.IoError { .. } => return FetchOutcome.failed("curl is not installed or could not run"),
+            std.sys.Nonzero { output } => output,
+        }
+        let lines = out.stdout.lines()
+        let last = lines.pop() ?? ""
+        if last.len() == 0 {
+            let msg = describe_stderr(first_line(out.stderr), "curl returned no output")
+            return FetchOutcome.failed(msg)
+        }
+        let body = std.text.join(lines, "\n")
+        let marker = "__OPENPANAMA_STATUS__"
+        let status_text = if last.starts_with(marker) { last[marker.len()..].clone() } else { "" }
+        let status = (std.num.parse_u64(status_text.trim()) ?? 0)
+        if status == 0 {
+            let msg = describe_stderr(first_line(out.stderr), "curl failed before receiving a response")
+            return FetchOutcome.failed(msg)
+        }
+        FetchOutcome { status, body, error: "" }
+    }
+}
+
+/// Deterministic layer for tests: answers exactly the URLs it was given.
+pub layer Fetcher.Stub(answers: Vec<(str, FetchOutcome)>): Fetcher {
+    fn get(url: str) -> FetchOutcome {
+        for i in 0..answers.len() {
+            if answers[i].0 == url {
+                return answers[i].1.clone()
+            }
+        }
+        FetchOutcome.failed("stub has no answer for $url")
+    }
+}
+
+fn describe_stderr(line: str, fallback: str) -> str {
+    let msg = if line.len() > 0 { line.clone() } else { fallback }
+    if msg.contains("self signed certificate") || msg.contains("self-signed certificate") {
+        "$msg [likely an Italian AGCOM/DNS block page; use custom DNS/VPN or --insecure]"
+    } else if msg.contains("certificate") {
+        "$msg [TLS problem: try a mirror, --insecure, or a VPN]"
+    } else if msg.contains("Could not resolve") {
+        "$msg [DNS failure: custom DNS/VPN or another mirror]"
+    } else if msg.contains("timed out") || msg.contains("Operation timed out") {
+        "$msg [timeout]"
+    } else {
+        msg
+    }
+}
+
+fn first_line(text: str) -> str {
+    let lines = text.lines()
+    if lines.len() == 0 {
+        return ""
+    }
+    lines[0].trim()
+}

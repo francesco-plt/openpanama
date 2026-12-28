@@ -1,0 +1,139 @@
+namespace openpanama
+
+fn stub2(a: (str, FetchOutcome), b: (str, FetchOutcome)) -> Vec<(str, FetchOutcome)> {
+    let v: Vec<(str, FetchOutcome)> = Vec.new()
+    v.push(a.clone())
+    v.push(b.clone())
+    v
+}
+
+fn stub1(a: (str, FetchOutcome)) -> Vec<(str, FetchOutcome)> {
+    let v: Vec<(str, FetchOutcome)> = Vec.new()
+    v.push(a.clone())
+    v
+}
+
+fn sample_source() -> Source {
+    Source {
+        name: "Example",
+        mirrors: ["https://down.invalid", "https://up.invalid"],
+        search: "/search?q={q}",
+        item_regex: "href=\"(/book/[0-9]+)\"[^>]*>([^<]+)</a>[^\n]*",
+        link_group: 1,
+        title_group: 2,
+        magnet_regex: "magnet:\\?xt=urn:btih:[a-f0-9]+",
+    }
+}
+
+fn sample_html() -> str {
+    "<a href=\"/book/123\">La Divina Commedia</a> <a href=\"magnet:?xt=urn:btih:abcdef0123456789&dn=x\">magnet</a>\n<a href=\"/book/456\">Il Decameron</a> <a href=\"magnet:?xt=urn:btih:1234567890abcdef&dn=y\">magnet</a>"
+}
+
+test "urlencode handles spaces, accents and symbols" {
+    assert urlencode("dante alighieri") == "dante+alighieri"
+    assert urlencode("città") == "citt%C3%A0"
+    assert urlencode("a&b") == "a%26b"
+}
+
+test "join_url keeps one slash and leaves absolute URLs alone" {
+    assert join_url("https://x.example/", "/search") == "https://x.example/search"
+    assert join_url("https://x.example", "book/1") == "https://x.example/book/1"
+    assert join_url("https://x.example", "https://y.example/z") == "https://y.example/z"
+    assert join_url("https://x.example", "magnet:?xt=urn:btih:aa") == "magnet:?xt=urn:btih:aa"
+}
+
+test "a failed mirror falls through to the next and parses hits" {
+    let answers = stub2(
+        ("https://down.invalid/search?q=dante", FetchOutcome { status: 0, body: "", error: "connection refused" }),
+        ("https://up.invalid/search?q=dante", FetchOutcome { status: 200, body: sample_html(), error: "" }),
+    )
+    provide { Fetcher.Stub(answers) } {
+        let o = search_source(sample_source(), "dante", "it")
+        assert o.ok
+        assert o.mirror == "https://up.invalid"
+        assert o.hits.len() == 2
+        assert o.hits[0].title == "La Divina Commedia"
+        assert o.hits[0].link == "https://up.invalid/book/123"
+        assert o.hits[0].magnet == "magnet:?xt=urn:btih:abcdef0123456789"
+        assert o.hits[1].title == "Il Decameron"
+    }
+}
+
+test "every mirror failing produces a clear note, not an abort" {
+    let answers = stub2(
+        ("https://down.invalid/search?q=dante", FetchOutcome { status: 0, body: "", error: "connection refused" }),
+        ("https://up.invalid/search?q=dante", FetchOutcome { status: 503, body: "down", error: "" }),
+    )
+    provide { Fetcher.Stub(answers) } {
+        let o = search_source(sample_source(), "dante", "it")
+        assert !o.ok
+        assert o.hits.len() == 0
+        assert o.note.contains("https://down.invalid: connection refused")
+        assert o.note.contains("https://up.invalid: HTTP 503")
+        assert o.search_url == "https://down.invalid/search?q=dante"
+    }
+}
+
+test "AGCOM block page and anti-bot pages are named in the note" {
+    let answers = stub2(
+        ("https://down.invalid/search?q=dante", FetchOutcome { status: 200, body: "<title>Sito Illegale - AGCOM</title>", error: "" }),
+        ("https://up.invalid/search?q=dante", FetchOutcome { status: 200, body: "<title>Just a moment...</title>", error: "" }),
+    )
+    provide { Fetcher.Stub(answers) } {
+        let o = search_source(sample_source(), "dante", "it")
+        assert !o.ok
+        assert o.note.contains("AGCOM DNS block page")
+        assert o.note.contains("anti-bot challenge")
+    }
+}
+
+test "an invalid item regex is reported as a config error" {
+    let src = Source {
+        name: "Broken",
+        mirrors: ["https://x.invalid"],
+        search: "/s?q={q}",
+        item_regex: "href=\"(unclosed",
+    }
+    provide { Fetcher.Stub(Vec.new<(str, FetchOutcome)>()) } {
+        let o = search_source(src, "dante", "it")
+        assert !o.ok
+        assert o.note.contains("config error: item_regex")
+    }
+}
+
+test "config JSON parses with documented defaults" {
+    let text = "{\"sources\":[{\"name\":\"X\",\"mirrors\":[\"https://x.example\"],\"search\":\"/s?q={q}\",\"item_regex\":\"href=\\\"(/[0-9]+)\\\"\"}]}"
+    match parse_config(text) {
+        .Ok(c) => {
+            assert c.sources.len() == 1
+            assert c.sources[0].max_results == 5
+            assert c.sources[0].link_group == 1
+            assert c.sources[0].title_group == 2
+        },
+        .Err(_) => assert false
+    }
+}
+
+test "malformed config JSON is a clear error" {
+    match parse_config("{not json") {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.contains("invalid JSON"),
+    }
+}
+
+test "the {lang} placeholder uses the per-source override" {
+    let src = Source {
+        name: "Lang",
+        mirrors: ["https://lang.invalid"],
+        search: "/search?q={q}&lang={lang}",
+        lang_code: "ita",
+        item_regex: "href=\"(/b/[0-9]+)\"[^>]*>([^<]+)</a>",
+    }
+    let answers = stub1(("https://lang.invalid/search?q=dante&lang=ita", FetchOutcome { status: 200, body: "<a href=\"/b/1\">Divina Commedia</a>", error: "" }))
+    provide { Fetcher.Stub(answers) } {
+        let o = search_source(src, "dante", "it")
+        assert o.ok
+        assert o.hits.len() == 1
+        assert o.hits[0].link == "https://lang.invalid/b/1"
+    }
+}

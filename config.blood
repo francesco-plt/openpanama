@@ -1,0 +1,41 @@
+namespace openpanama
+
+/// One catalogue entry. Every source is just data: update `sources.json` when a
+/// mirror moves or a site changes its markup, without touching the engine.
+@derive(std.Json)
+pub struct Source {
+    pub name: str,
+    pub mirrors: Vec<str>,
+    /// Path template relative to the mirror; `{q}` is replaced with the URL-encoded query.
+    pub search: str,
+    /// Pattern run on the whole response. Each match is one result row.
+    pub item_regex: str,
+    /// Optional per-source language code replacing the CLI `--lang` in `{lang}`.
+    pub lang_code: str = "",
+    /// Capture group holding the result link (1-based).
+    pub link_group: u64 = 1,
+    /// Capture group holding the title (1-based).
+    pub title_group: u64 = 2,
+    /// Optional pattern run on each match to pull a magnet link out of it.
+    pub magnet_regex: str = "",
+    /// Empty or "@mirror": relative links are joined to the working mirror.
+    /// Anything else is prepended literally (e.g. an archive.org details URL).
+    pub link_prefix: str = "",
+    pub max_results: u64 = 5,
+}
+
+@derive(std.Json)
+pub struct Config {
+    pub sources: Vec<Source>,
+}
+
+pub fn parse_config(text: str) -> Result<Config, str> {
+    match try std.json.decode<Config>(text) {
+        .Ok(c) => .Ok(c),
+        .Err(_) => .Err("invalid JSON: expected {\"sources\":[...]}"),
+    }
+}
+
+pub fn Source.filled(src: Source) -> bool {
+    src.name.len() > 0 && src.mirrors.len() > 0 && src.search.len() > 0 && src.item_regex.len() > 0
+}
