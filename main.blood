@@ -1,5 +1,11 @@
 namespace openpanama
 
+const RED: str = "\x1b[1;31m"
+const GREEN: str = "\x1b[1;32m"
+const BOLD: str = "\x1b[1m"
+const DIM: str = "\x1b[2m"
+const RESET: str = "\x1b[0m"
+
 const USAGE: str = """
 openpanama — search shadow library and torrent catalogues for ebooks
 
@@ -12,6 +18,7 @@ options:
   --limit <n>       override max_results for every source
   --insecure        pass -k to curl (ignore self-signed certificates)
   --no-doh          use the system resolver instead of Cloudflare DoH
+  --no-color        plain output without ANSI colors (also honours $$NO_COLOR)
   --json            machine-readable output
   -h, --help        show this help
 
@@ -28,6 +35,7 @@ struct Options {
     lang: str = "it",
     insecure: bool = false,
     doh: bool = true,
+    no_color: bool = false,
     json: bool = false,
     help: bool = false,
 }
@@ -67,6 +75,8 @@ fn parse_options(args: Vec<str>) -> Result<Options, str> {
             o.insecure = true
         } else if a == "--no-doh" {
             o.doh = false
+        } else if a == "--no-color" {
+            o.no_color = true
         } else if a == "-h" || a == "--help" {
             o.help = true
         } else if a.starts_with("-") {
@@ -96,7 +106,11 @@ fn load_config(path: str) -> Result<Config, str> needs { std.sys.Fs } {
     }
 }
 
-fn render_text(query: str, outcomes: Vec<Outcome>) -> str {
+fn paint(code: str, text: str, on: bool) -> str {
+    if on { "${code}${text}${RESET}" } else { text.clone() }
+}
+
+fn render_text(query: str, outcomes: Vec<Outcome>, color: bool) -> str {
     let out = ""
     let ok_count: u64 = 0
     let hit_count: u64 = 0
@@ -107,15 +121,15 @@ fn render_text(query: str, outcomes: Vec<Outcome>) -> str {
             hit_count += o.hits.len()
         }
     }
-    out.push("openpanama · \"${query}\" · ${ok_count}/${outcomes.len()} sources answered · ${hit_count} hits\n")
+    out.push(paint(BOLD, "openpanama · \"${query}\" · ${ok_count}/${outcomes.len()} sources answered · ${hit_count} hits", color))
+    out.push("\n")
     for i in 0..outcomes.len() {
         let o = outcomes[i]
         if o.ok {
-            if o.hits.len() == 0 {
-                out.push("\n[OK] ${o.name}  (${o.mirror}) — ${o.note}\n")
-            } else {
-                out.push("\n[OK] ${o.name}  (${o.mirror})\n")
-            }
+            let title = if o.hits.len() == 0 { "[OK] ${o.name}  (${o.mirror}) — ${o.note}" } else { "[OK] ${o.name}  (${o.mirror})" }
+            out.push("\n")
+            out.push(paint(GREEN, title, color))
+            out.push("\n")
             for j in 0..o.hits.len() {
                 let h = o.hits[j]
                 out.push("  ${j + 1}. ${h.title}\n     ${h.link}\n")
@@ -124,10 +138,13 @@ fn render_text(query: str, outcomes: Vec<Outcome>) -> str {
                 }
             }
         } else {
-            out.push("\n[FAIL] ${o.name}\n")
+            out.push("\n")
+            out.push(paint(RED, "[FAIL] ${o.name}", color))
+            out.push("\n")
             out.push("  tried: ${o.note}\n")
             if o.search_url.len() > 0 {
-                out.push("  open manually: ${o.search_url}\n")
+                out.push(paint(DIM, "  open manually: ${o.search_url}", color))
+                out.push("\n")
             }
         }
     }
@@ -156,10 +173,11 @@ fn run(o: Options) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tas
     let query = o.query.clone()
     let lang = o.lang.clone()
     let outcomes = std.tasks.par_map<Source, Outcome>(sources.view_of(), { src => search_source(src, query, lang) })
+    let color = !o.no_color && (std.sys.Env.var("NO_COLOR") is .None)
     let text = if o.json {
         "${std.json.encode(outcomes)}\n"
     } else {
-        render_text(o.query.clone(), outcomes.clone())
+        render_text(o.query.clone(), outcomes.clone(), color)
     }
     std.sys.Stdio.write_out(text) ?? ()
     let any_ok = false

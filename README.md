@@ -54,6 +54,7 @@ openpanama [options] <query>
   --limit <n>       override max_results for every source
   --insecure        pass -k to curl (ignore self-signed certificates)
   --no-doh          use the system resolver instead of Cloudflare DoH
+  --no-color        plain output without ANSI colors (also honours $NO_COLOR)
   --json            machine-readable output
   -h, --help        show help
 ```
@@ -66,7 +67,9 @@ openpanama -t 5 "calvino" --lang it
 OPENPANAMA_PROXY=http://127.0.0.1:8080 openpanama "pirandello"
 ```
 
-Output is grouped per source:
+Output is grouped per source, with ANSI colors by default: bold red `[FAIL]` titles,
+bold green `[OK]` titles, bold summary, dim "open manually" links. Use `--no-color` or
+`NO_COLOR=1` for plain logs.
 
 ```text
 openpanama · "dante" · 3/9 sources answered · 15 hits
@@ -121,8 +124,11 @@ Adding a catalogue or a proxy mirror is one JSON object. No code changes.
 
 ### Current source notes (Dec 2026)
 
-- **Anna's Archive** replaced its catalogue with a shutdown notice on 16 Dec 2026; the
-  entry is kept so it resumes working if the site returns.
+- **Anna's Archive** shut down its official catalogue on 16 Dec 2026. Two replacements
+  are configured: **WeLib** (`welib.gl`/`welib.st`/`welib.org`), an independent fork
+  holding Anna's Archive's collection (currently behind a CAPTCHA), and the
+  **`annas-archive.is` mirror**, an unofficial copycat that still returns live search
+  results (never enter account keys or payment details there).
 - **LibGen / Z-Library / 1337x / MIRCREW** are frequently DNS-blocked in Italy (AGCOM)
   and/or sit behind anti-bot checks. openpanama names the reason; use a VPN, custom
   DNS, or a mirror.

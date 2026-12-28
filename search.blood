@@ -85,8 +85,10 @@ fn mentions_no_hits(body: str) -> bool {
 fn anti_bot_hint(body: str) -> str {
     if body.contains("Sito Illegale") || body.contains("AGCOM") {
         " (AGCOM DNS block page: your resolver is hijacked; switch DNS/VPN)"
-    } else if body.contains("Just a moment") || body.contains("security verification") || body.contains("cf-chl") {
+    } else if body.contains("Just a moment") || body.contains("security verification") || body.contains("cf-chl") || body.contains("Verify you are human") || body.contains("verify_captcha") || body.contains("Checking your browser") || body.contains("completing the action") {
         " (anti-bot challenge; a browser could pass it)"
+    } else if body.contains("Welcome to nginx") {
+        " (server placeholder page — mirror is up but the site is not being served)"
     } else if body.contains("Domain For Sale") || body.contains("domain is for sale") || body.contains("abovedomains") {
         " (parked domain, not the site)"
     } else if body.contains("held") && body.contains("shut") {

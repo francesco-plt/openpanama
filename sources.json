@@ -43,16 +43,25 @@
       "max_results": 5
     },
     {
-      "name": "Anna's Archive",
+      "name": "WeLib (Anna's Archive fork)",
       "mirrors": [
-        "https://annas-archive.gl",
-        "https://annas-archive.gd",
-        "https://annas-archive.pk",
-        "https://annas-archive.org",
-        "https://annas-archive.se"
+        "https://welib.gl",
+        "https://welib.st",
+        "https://welib.org"
       ],
       "search": "/search?q={q}&lang={lang}",
       "item_regex": "(?s)href=\"(/md5/[a-f0-9]{32})\"[^>]*>.{0,500}?<div[^>]*>([^<>]{3,200})</div>",
+      "link_group": 1,
+      "title_group": 2,
+      "max_results": 5
+    },
+    {
+      "name": "Anna's Archive (.is mirror)",
+      "mirrors": [
+        "https://annas-archive.is"
+      ],
+      "search": "/search?q={q}&lang={lang}",
+      "item_regex": "<h3[^>]*>\\s*<a href=\"([^\"]*/books/[^\"]+)\"[^>]*>([^<]+)</a>",
       "link_group": 1,
       "title_group": 2,
       "max_results": 5
