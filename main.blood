@@ -11,6 +11,7 @@ options:
   --lang <code>     language substituted in {lang} templates (default: it)
   --limit <n>       override max_results for every source
   --insecure        pass -k to curl (ignore self-signed certificates)
+  --no-doh          use the system resolver instead of Cloudflare DoH
   --json            machine-readable output
   -h, --help        show this help
 
@@ -26,6 +27,7 @@ struct Options {
     limit: u64 = 0,
     lang: str = "it",
     insecure: bool = false,
+    doh: bool = true,
     json: bool = false,
     help: bool = false,
 }
@@ -63,6 +65,8 @@ fn parse_options(args: Vec<str>) -> Result<Options, str> {
             o.json = true
         } else if a == "--insecure" {
             o.insecure = true
+        } else if a == "--no-doh" {
+            o.doh = false
         } else if a == "-h" || a == "--help" {
             o.help = true
         } else if a.starts_with("-") {
@@ -107,7 +111,11 @@ fn render_text(query: str, outcomes: Vec<Outcome>) -> str {
     for i in 0..outcomes.len() {
         let o = outcomes[i]
         if o.ok {
-            out.push("\n[OK] ${o.name}  (${o.mirror})\n")
+            if o.hits.len() == 0 {
+                out.push("\n[OK] ${o.name}  (${o.mirror}) — ${o.note}\n")
+            } else {
+                out.push("\n[OK] ${o.name}  (${o.mirror})\n")
+            }
             for j in 0..o.hits.len() {
                 let h = o.hits[j]
                 out.push("  ${j + 1}. ${h.title}\n     ${h.link}\n")
@@ -184,7 +192,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Proc
     let timeout = opts.timeout.clone()
     let proxy = std.sys.Env.var("OPENPANAMA_PROXY") ?? ""
     let insecure = opts.insecure
-    let status = provide { std.tasks.PoolTasks, Fetcher.Curl(timeout, proxy, insecure) } {
+    let doh = opts.doh
+    let status = provide { std.tasks.PoolTasks, Fetcher.Curl(timeout, proxy, insecure, doh) } {
         run(opts)
     }
     status

@@ -87,6 +87,17 @@ test "AGCOM block page and anti-bot pages are named in the note" {
     }
 }
 
+test "a mirror that answers with no hits is OK, not a failure" {
+    let answers = stub1(("https://down.invalid/search?q=galimberti", FetchOutcome { status: 200, body: "<h2>Search results: galimberti</h2><h2>No hits. Try adding an asterisk</h2>", error: "" }))
+    provide { Fetcher.Stub(answers) } {
+        let o = search_source(sample_source(), "galimberti", "it")
+        assert o.ok
+        assert o.hits.len() == 0
+        assert o.mirror == "https://down.invalid"
+        assert o.note.contains("no results")
+    }
+}
+
 test "an invalid item regex is reported as a config error" {
     let src = Source {
         name: "Broken",

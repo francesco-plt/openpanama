@@ -20,7 +20,7 @@ pub fn FetchOutcome.failed(msg: str) -> FetchOutcome {
 
 /// Fetch through `curl`: robust TLS, redirects, gzip and `*_PROXY` environment
 /// variables. `seconds` is the wall-clock budget per attempt.
-pub layer Fetcher.Curl(seconds: u64, proxy: str, insecure: bool): Fetcher needs { std.sys.Process } {
+pub layer Fetcher.Curl(seconds: u64, proxy: str, insecure: bool, doh: bool): Fetcher needs { std.sys.Process } {
     fn get(url: str) -> FetchOutcome {
         let cmd = std.sys.command("curl")
         std.sys.arg(mut cmd, "-sS")
@@ -40,6 +40,10 @@ pub layer Fetcher.Curl(seconds: u64, proxy: str, insecure: bool): Fetcher needs 
         }
         if insecure {
             std.sys.arg(mut cmd, "-k")
+        }
+        if doh {
+            std.sys.arg(mut cmd, "--doh-url")
+            std.sys.arg(mut cmd, "https://cloudflare-dns.com/dns-query")
         }
         std.sys.arg(mut cmd, url)
         let out = try { std.sys.Process.run(cmd)? } catch {

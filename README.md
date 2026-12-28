@@ -18,8 +18,12 @@ mirror/proxy for each source, and reports per-source failures without stopping t
 - **One broken source never blocks the others.** Sources are searched with
   `std.tasks.par_map`; each returns an `Outcome` that carries either hits or a
   human-readable note explaining every mirror that was tried and how it failed.
-- **Friendly to Italian DNS blocks.** Detects AGCOM "Sito Illegale" pages, parked
-  domains and anti-bot challenges, and names them in the failure note.
+- **Bypasses Italian DNS blocks by default.** curl resolves through Cloudflare DoH
+  (`--doh-url`), so AGCOM DNS hijacking stops returning its "Sito Illegale" page;
+  `--no-doh` restores the system resolver. The tool still detects AGCOM pages,
+  parked domains and anti-bot challenges and names them in the failure note.
+- **No hits is not a failure.** A mirror whose result page explicitly says "No hits"
+  is reported as `[OK] ... — no results for this query` instead of failing.
 - **No bundled content.** No magnets, no cached HTML, no cover images are committed.
 
 ## Install & build
@@ -49,6 +53,7 @@ openpanama [options] <query>
   --lang <code>     language substituted in {lang} templates (default: it)
   --limit <n>       override max_results for every source
   --insecure        pass -k to curl (ignore self-signed certificates)
+  --no-doh          use the system resolver instead of Cloudflare DoH
   --json            machine-readable output
   -h, --help        show help
 ```

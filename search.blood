@@ -78,6 +78,10 @@ fn compile(rx: str) -> Result<regex.Matcher, str> {
     }
 }
 
+fn mentions_no_hits(body: str) -> bool {
+    body.contains("No hits") || body.contains("No results") || body.contains("no results") || body.contains("did not match any") || body.contains("Nothing found") || body.contains("No matches")
+}
+
 fn anti_bot_hint(body: str) -> str {
     if body.contains("Sito Illegale") || body.contains("AGCOM") {
         " (AGCOM DNS block page: your resolver is hijacked; switch DNS/VPN)"
@@ -161,6 +165,9 @@ pub fn search_source(src: Source, q: str, lang: str) -> Outcome needs { Fetcher 
         }
         if hits.len() > 0 {
             return Outcome { name: src.name.clone(), ok: true, mirror: mirror.clone(), search_url: url, hits, note: "" }
+        }
+        if mentions_no_hits(r.body) {
+            return Outcome { name: src.name.clone(), ok: true, mirror: mirror.clone(), search_url: url, hits: [], note: "no results for this query on this mirror" }
         }
         errors.push("${mirror}: HTTP 200 but 0 results parsed${anti_bot_hint(r.body)}")
     }
