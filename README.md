@@ -62,6 +62,8 @@ openpanama [options] <query>
   --limit <n>       override max_results for every source
   --insecure        pass -k to curl (ignore self-signed certificates)
   --no-doh          use the system resolver instead of Cloudflare DoH
+  --no-reader       do not fall back to r.jina.ai reader on blocked pages
+  --no-browser      do not fall back to the Ardia browser on blocked pages
   --no-color        plain output without ANSI colors (also honours $NO_COLOR)
   --json            machine-readable output
   -h, --help        show help
