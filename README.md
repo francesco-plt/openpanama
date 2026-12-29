@@ -30,6 +30,10 @@ mirror/proxy for each source, and reports per-source failures without stopping t
   `--no-browser`. Ardia is optional: if it is not installed the original error is shown.
 - **Clean titles.** Numeric/named HTML entities (`&#8220;`, `&amp;`, …) are decoded and
   common UTF-8/Latin-1 mojibake (`Ã³`, `â€™`, …) is repaired before printing.
+- **Live progress.** On a TTY, stderr shows a spinner (`⠋ searching 10 sources — 3/10 done`)
+  plus a green `✓ name — N hit(s)` / red `✗ name — failed` line as each source finishes.
+  When stderr is redirected the spinner is skipped so logs stay clean; `--no-progress`
+  forces it off, `--json` never shows it.
 - **No hits is not a failure.** A mirror whose result page explicitly says "No hits"
   is reported as `[OK] ... — no results for this query` instead of failing.
 - **No bundled content.** No magnets, no cached HTML, no cover images are committed.
@@ -65,6 +69,7 @@ openpanama [options] <query>
   --no-reader       do not fall back to r.jina.ai reader on blocked pages
   --no-browser      do not fall back to the Ardia browser on blocked pages
   --no-color        plain output without ANSI colors (also honours $NO_COLOR)
+  --no-progress     hide the live spinner and per-source progress lines
   --json            machine-readable output
   -h, --help        show help
 ```

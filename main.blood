@@ -20,6 +20,7 @@ options:
   --no-doh          use the system resolver instead of Cloudflare DoH
   --no-reader       do not fall back to r.jina.ai reader on blocked pages
   --no-browser      do not fall back to the Ardia browser on blocked pages
+  --no-progress     hide the live spinner/progress lines
   --no-color        plain output without ANSI colors (also honours $$NO_COLOR)
   --json            machine-readable output
   -h, --help        show this help
@@ -40,6 +41,7 @@ struct Options {
     no_color: bool = false,
     reader: bool = true,
     browser: bool = true,
+    no_progress: bool = false,
     json: bool = false,
     help: bool = false,
 }
@@ -85,6 +87,8 @@ fn parse_options(args: Vec<str>) -> Result<Options, str> {
             o.reader = false
         } else if a == "--no-browser" {
             o.browser = false
+        } else if a == "--no-progress" {
+            o.no_progress = true
         } else if a == "-h" || a == "--help" {
             o.help = true
         } else if a.starts_with("-") {
@@ -111,6 +115,55 @@ fn load_config(path: str) -> Result<Config, str> needs { std.sys.Fs } {
             .Ok(c)
         },
         .Err(e) => .Err("$path: $e"),
+    }
+}
+
+/// Query every source concurrently while a spinner shows progress on stderr.
+/// Each source prints a compact result line as soon as it finishes; the full
+/// report is rendered afterwards.
+fn search_all(sources: Vec<Source>, query: str, lang: str, show_progress: bool, color: bool) -> Vec<Outcome> needs { Fetcher, std.sys.Stdio, std.tasks.Tasks } {
+    let total = sources.len()
+    let done = std.sync.Atomic.new<u64>(0)
+    let gate = std.sync.Mutex.new<u64>(0)
+    scope {
+        let spinner = fork {
+            if show_progress {
+                let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+                let f: u64 = 0
+                while done.load(std.sync.Ordering.Relaxed) < total {
+                    let d = done.load(std.sync.Ordering.Relaxed)
+                    let spin = frames[f % 10]
+                    gate.with { _ =>
+                        let msg = "${spin} searching ${total} sources — ${d}/${total} done"
+                        std.sys.Stdio.write_out("\r\x1b[2K${paint(BOLD, msg, color)}") ?? ()
+                    }
+                    std.tasks.sleep(std.time.millis(120)) ?? ()
+                    f += 1
+                }
+                gate.with { _ =>
+                    std.sys.Stdio.write_out("\r\x1b[2K") ?? ()
+                }
+            }
+        }
+        let res = std.tasks.par_map<Source, Outcome>(sources.view_of(), { src =>
+            let o = search_source(src, query, lang)
+            if show_progress {
+                let line = if o.ok {
+                    let detail = if o.hits.len() == 0 { "no results".clone() } else { "${o.hits.len()} hit(s)".clone() }
+                    paint(GREEN, "  ✓ ${o.name} — ${detail}", color)
+                } else {
+                    paint(RED, "  ✗ ${o.name} — failed", color)
+                }
+                gate.with { _ =>
+                    std.sys.Stdio.write_out("\r\x1b[2K${line}\n") ?? ()
+                }
+            }
+            done.fetch_add(1, std.sync.Ordering.Relaxed)
+            o
+        })
+        std.tasks.Task.join_ok(move spinner)
+        let _ = std.sync.Mutex.into_inner(move gate)
+        res
     }
 }
 
@@ -180,8 +233,9 @@ fn run(o: Options) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tas
     }
     let query = o.query.clone()
     let lang = o.lang.clone()
-    let outcomes = std.tasks.par_map<Source, Outcome>(sources.view_of(), { src => search_source(src, query, lang) })
     let color = !o.no_color && (std.sys.Env.var("NO_COLOR") is .None)
+    let show_progress = !o.no_progress && !o.json && std.sys.Stdio.is_tty(2)
+    let outcomes = search_all(sources, query, lang, show_progress, color)
     let text = if o.json {
         "${std.json.encode(outcomes)}\n"
     } else {
