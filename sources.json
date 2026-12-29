@@ -20,7 +20,7 @@
         "https://libgen.li"
       ],
       "search": "/index.php?req={q}",
-      "item_regex": "href=\"(index\\.php\\?md5=[0-9a-f]+)\"[^>]*>([^<]+)</a>",
+      "item_regex": "href=\"(edition\\.php\\?id=[0-9]+)\"[^>]*>([^<]+)",
       "link_group": 1,
       "title_group": 2,
       "max_results": 5
@@ -37,7 +37,7 @@
         "https://z-lib.sk"
       ],
       "search": "/s/{q}",
-      "item_regex": "href=\"(/book/[^\"]+)\"[^>]*>([^<]+)</a>",
+      "item_regex": "(?s)href=\"(/book/[^\"]+)\"[^>]*>.{0,800}?<div slot=\"title\">([^<]+)</div>",
       "link_group": 1,
       "title_group": 2,
       "max_results": 5

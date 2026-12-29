@@ -5,6 +5,8 @@ pub struct FetchOutcome {
     pub status: u64,
     pub body: str,
     pub error: str,
+    /// How the body was obtained: "" direct, "r.jina.ai" reader, "browser" Ardia.
+    pub via: str = "",
 }
 
 /// The only side effect of the searcher: fetch one URL. `provide` swaps it
@@ -13,58 +15,146 @@ pub shareable service Fetcher {
     fn get(url: str) -> FetchOutcome
 }
 
-/// Bundle descriptor for an outcome with a transport error.
 pub fn FetchOutcome.failed(msg: str) -> FetchOutcome {
-    FetchOutcome { status: 0, body: "", error: msg.clone() }
+    FetchOutcome { status: 0, body: "", error: msg.clone(), via: "" }
+}
+
+fn looks_blocked(status: u64, body: str) -> bool {
+    if status == 403 || status == 429 || status == 503 || status == 517 || status == 520 || status == 521 || status == 522 {
+        return true
+    }
+    body.contains("Just a moment") || body.contains("Verify you are human") || body.contains("verify_captcha") || body.contains("Checking your browser") || body.contains("completing the action") || body.contains("security verification") || body.contains("cf-chl") || body.contains("Sito Illegale")
+}
+
+fn needs_fallback(status: u64, body: str) -> bool {
+    status != 200 || looks_blocked(status, body)
+}
+
+fn short_hash(s: str) -> u64 {
+    let h: u64 = 7
+    let b = std.bytes.of_str(s)
+    let v = b.view_of()
+    for i in 0..v.len() {
+        h = (h * 31 + v[i].to_u64()) % 1000000007
+    }
+    h
+}
+
+/// One curl attempt. `header` is an optional extra request header.
+fn curl_get(url: str, seconds: u64, proxy: str, insecure: bool, doh: bool, header: str) -> FetchOutcome needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "-sS")
+    std.sys.arg(mut cmd, "-L")
+    std.sys.arg(mut cmd, "--compressed")
+    std.sys.arg(mut cmd, "-A")
+    std.sys.arg(mut cmd, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+    std.sys.arg(mut cmd, "--connect-timeout")
+    std.sys.arg(mut cmd, "5")
+    std.sys.arg(mut cmd, "-m")
+    std.sys.arg(mut cmd, "${seconds}")
+    std.sys.arg(mut cmd, "-w")
+    std.sys.arg(mut cmd, "\n__OPENPANAMA_STATUS__%{http_code}")
+    if proxy.trim().len() > 0 {
+        std.sys.arg(mut cmd, "-x")
+        std.sys.arg(mut cmd, proxy.trim())
+    }
+    if insecure {
+        std.sys.arg(mut cmd, "-k")
+    }
+    if doh {
+        std.sys.arg(mut cmd, "--doh-url")
+        std.sys.arg(mut cmd, "https://cloudflare-dns.com/dns-query")
+    }
+    if header.len() > 0 {
+        std.sys.arg(mut cmd, "-H")
+        std.sys.arg(mut cmd, header)
+    }
+    std.sys.arg(mut cmd, url)
+    let out = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return FetchOutcome.failed("curl is not installed or could not run"),
+        std.sys.Nonzero { output } => output,
+    }
+    let lines = out.stdout.lines()
+    let last = lines.pop() ?? ""
+    if last.len() == 0 {
+        let msg = describe_stderr(first_line(out.stderr), "curl returned no output")
+        return FetchOutcome.failed(msg)
+    }
+    let body = std.text.join(lines, "\n")
+    let marker = "__OPENPANAMA_STATUS__"
+    let status_text = if last.starts_with(marker) { last[marker.len()..].clone() } else { "" }
+    let status = (std.num.parse_u64(status_text.trim()) ?? 0)
+    if status == 0 {
+        let msg = describe_stderr(first_line(out.stderr), "curl failed before receiving a response")
+        return FetchOutcome.failed(msg)
+    }
+    FetchOutcome { status, body, error: "", via: "" }
+}
+
+/// Fallback through the public r.jina.ai reader, which renders pages from its
+/// own network and returns HTML when asked. Beats some Cloudflare/DiamWall gates.
+fn reader_get(url: str, seconds: u64, proxy: str, insecure: bool, doh: bool) -> FetchOutcome needs { std.sys.Process } {
+    let r = curl_get("https://r.jina.ai/${url}", seconds + 8, proxy, insecure, doh, "X-Return-Format: html")
+    if r.status == 200 && !looks_blocked(200, r.body) && r.body.len() > 200 {
+        FetchOutcome { status: 200, body: r.body, error: "", via: "r.jina.ai" }
+    } else {
+        FetchOutcome.failed("r.jina.ai fallback failed (HTTP ${r.status})")
+    }
+}
+
+/// Fallback through the user's running Ardia browser, which passes Cloudflare
+/// and CAPTCHA checks like a normal browser. Writes the rendered HTML to a
+/// temp file via `ardia browse script --out`.
+fn browser_get(url: str, timeout_ns: u64) -> FetchOutcome needs { std.sys.Process, std.sys.Fs } {
+    let pid = std.sys.Process.pid()
+    let path = "/tmp/openpanama-${pid}-${short_hash(url)}.html"
+    let safe_url = url.replace("\"", "\\\"")
+    let code = "const p = await openTab(\"${safe_url}\", {});\ntry {\n  await p.wait(9000);\n  return await p.evaluate(() => document.documentElement.outerHTML);\n} finally {\n  await closeTab(p);\n}\n"
+    let cmd = std.sys.command("ardia")
+    std.sys.arg(mut cmd, "browse")
+    std.sys.arg(mut cmd, "script")
+    std.sys.arg(mut cmd, code)
+    std.sys.arg(mut cmd, "--out")
+    std.sys.arg(mut cmd, path)
+    std.sys.timeout(mut cmd, timeout_ns)
+    let out = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return FetchOutcome.failed("ardia is not installed or not running"),
+        std.sys.Nonzero { output } => return FetchOutcome.failed("ardia browser failed (exit ${output.status})"),
+    }
+    match out.status {
+        .Code { code: c } => if c != 0 { return FetchOutcome.failed("ardia browser failed (exit ${c})") },
+        _ => return FetchOutcome.failed("ardia browser was interrupted"),
+    }
+    let html = std.sys.Fs.read_text(path) ?? ""
+    if html.len() < 200 || looks_blocked(200, html) {
+        return FetchOutcome.failed("ardia browser got a blocked/empty page")
+    }
+    FetchOutcome { status: 200, body: html, error: "", via: "browser" }
 }
 
 /// Fetch through `curl`: robust TLS, redirects, gzip and `*_PROXY` environment
-/// variables. `seconds` is the wall-clock budget per attempt.
-pub layer Fetcher.Curl(seconds: u64, proxy: str, insecure: bool, doh: bool): Fetcher needs { std.sys.Process } {
+/// variables. When direct curl is blocked by Cloudflare/CAPTCHA or unreachable,
+/// tries the jina reader and then the user's Ardia browser. `seconds` is the
+/// wall-clock budget per direct curl attempt.
+pub layer Fetcher.Curl(seconds: u64, proxy: str, insecure: bool, doh: bool, reader: bool, browser: bool): Fetcher needs { std.sys.Process, std.sys.Fs } {
     fn get(url: str) -> FetchOutcome {
-        let cmd = std.sys.command("curl")
-        std.sys.arg(mut cmd, "-sS")
-        std.sys.arg(mut cmd, "-L")
-        std.sys.arg(mut cmd, "--compressed")
-        std.sys.arg(mut cmd, "-A")
-        std.sys.arg(mut cmd, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-        std.sys.arg(mut cmd, "--connect-timeout")
-        std.sys.arg(mut cmd, "5")
-        std.sys.arg(mut cmd, "-m")
-        std.sys.arg(mut cmd, "${seconds}")
-        std.sys.arg(mut cmd, "-w")
-        std.sys.arg(mut cmd, "\n__OPENPANAMA_STATUS__%{http_code}")
-        if proxy.trim().len() > 0 {
-            std.sys.arg(mut cmd, "-x")
-            std.sys.arg(mut cmd, proxy.trim())
+        let first = curl_get(url.clone(), seconds, proxy.clone(), insecure, doh, "")
+        if !needs_fallback(first.status, first.body) {
+            return first
         }
-        if insecure {
-            std.sys.arg(mut cmd, "-k")
+        if reader {
+            let r = reader_get(url.clone(), seconds, proxy.clone(), insecure, doh)
+            if r.status == 200 {
+                return r
+            }
         }
-        if doh {
-            std.sys.arg(mut cmd, "--doh-url")
-            std.sys.arg(mut cmd, "https://cloudflare-dns.com/dns-query")
+        if browser && looks_blocked(first.status, first.body) {
+            let b = browser_get(url.clone(), 25000000000)
+            if b.status == 200 {
+                return b
+            }
         }
-        std.sys.arg(mut cmd, url)
-        let out = try { std.sys.Process.run(cmd)? } catch {
-            std.sys.IoError { .. } => return FetchOutcome.failed("curl is not installed or could not run"),
-            std.sys.Nonzero { output } => output,
-        }
-        let lines = out.stdout.lines()
-        let last = lines.pop() ?? ""
-        if last.len() == 0 {
-            let msg = describe_stderr(first_line(out.stderr), "curl returned no output")
-            return FetchOutcome.failed(msg)
-        }
-        let body = std.text.join(lines, "\n")
-        let marker = "__OPENPANAMA_STATUS__"
-        let status_text = if last.starts_with(marker) { last[marker.len()..].clone() } else { "" }
-        let status = (std.num.parse_u64(status_text.trim()) ?? 0)
-        if status == 0 {
-            let msg = describe_stderr(first_line(out.stderr), "curl failed before receiving a response")
-            return FetchOutcome.failed(msg)
-        }
-        FetchOutcome { status, body, error: "" }
+        first
     }
 }
 
@@ -83,15 +173,15 @@ pub layer Fetcher.Stub(answers: Vec<(str, FetchOutcome)>): Fetcher {
 fn describe_stderr(line: str, fallback: str) -> str {
     let msg = if line.len() > 0 { line.clone() } else { fallback }
     if msg.contains("self signed certificate") || msg.contains("self-signed certificate") {
-        "$msg [likely an Italian AGCOM/DNS block page; use custom DNS/VPN or --insecure]"
+        "${msg} [likely an Italian AGCOM/DNS block page; use custom DNS/VPN or --insecure]"
     } else if msg.contains("certificate") {
-        "$msg [TLS problem: try a mirror, --insecure, or a VPN]"
+        "${msg} [TLS problem: try a mirror, --insecure, or a VPN]"
     } else if msg.contains("Could not resolve") {
-        "$msg [DNS failure: custom DNS/VPN or another mirror]"
+        "${msg} [DNS failure: custom DNS/VPN or another mirror]"
     } else if msg.contains("timed out") || msg.contains("Operation timed out") {
-        "$msg [timeout]"
+        "${msg} [timeout]"
     } else {
-        msg
+        msg.clone()
     }
 }
 

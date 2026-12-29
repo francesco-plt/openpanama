@@ -22,6 +22,14 @@ mirror/proxy for each source, and reports per-source failures without stopping t
   (`--doh-url`), so AGCOM DNS hijacking stops returning its "Sito Illegale" page;
   `--no-doh` restores the system resolver. The tool still detects AGCOM pages,
   parked domains and anti-bot challenges and names them in the failure note.
+- **Fallbacks for gated sites.** If direct curl gets a Cloudflare/CAPTCHA page or a
+  transport error, the fetcher retries through the public `r.jina.ai` reader
+  (`X-Return-Format: html`) and, for blocked HTTP responses, through the user's running
+  Ardia browser (`ardia browse script`). This is what makes Z-Library, LibGen.li and
+  1337x return results from an Italian connection. Disable with `--no-reader` /
+  `--no-browser`. Ardia is optional: if it is not installed the original error is shown.
+- **Clean titles.** Numeric/named HTML entities (`&#8220;`, `&amp;`, …) are decoded and
+  common UTF-8/Latin-1 mojibake (`Ã³`, `â€™`, …) is repaired before printing.
 - **No hits is not a failure.** A mirror whose result page explicitly says "No hits"
   is reported as `[OK] ... — no results for this query` instead of failing.
 - **No bundled content.** No magnets, no cached HTML, no cover images are committed.
@@ -59,7 +67,7 @@ openpanama [options] <query>
   -h, --help        show help
 ```
 
-Examples:
+Examples (`--no-color` or `NO_COLOR=1` for plain logs):
 
 ```sh
 openpanama "divina commedia"

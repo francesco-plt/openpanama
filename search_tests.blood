@@ -35,6 +35,12 @@ test "urlencode handles spaces, accents and symbols" {
     assert urlencode("a&b") == "a%26b"
 }
 
+test "HTML entities and mojibake are cleaned from titles" {
+    assert html_unescape("&#8220;Vita nova&#8221; &amp; altro") == "“Vita nova” & altro"
+    assert html_unescape("C&apos;era &#x2019; una volta") == "C'era ’ una volta"
+    assert clean_title("  EdiciÃ³n   actualizada ") == "Edición actualizada"
+}
+
 test "join_url keeps one slash and leaves absolute URLs alone" {
     assert join_url("https://x.example/", "/search") == "https://x.example/search"
     assert join_url("https://x.example", "book/1") == "https://x.example/book/1"

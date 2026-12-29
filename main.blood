@@ -18,6 +18,8 @@ options:
   --limit <n>       override max_results for every source
   --insecure        pass -k to curl (ignore self-signed certificates)
   --no-doh          use the system resolver instead of Cloudflare DoH
+  --no-reader       do not fall back to r.jina.ai reader on blocked pages
+  --no-browser      do not fall back to the Ardia browser on blocked pages
   --no-color        plain output without ANSI colors (also honours $$NO_COLOR)
   --json            machine-readable output
   -h, --help        show this help
@@ -36,6 +38,8 @@ struct Options {
     insecure: bool = false,
     doh: bool = true,
     no_color: bool = false,
+    reader: bool = true,
+    browser: bool = true,
     json: bool = false,
     help: bool = false,
 }
@@ -77,6 +81,10 @@ fn parse_options(args: Vec<str>) -> Result<Options, str> {
             o.doh = false
         } else if a == "--no-color" {
             o.no_color = true
+        } else if a == "--no-reader" {
+            o.reader = false
+        } else if a == "--no-browser" {
+            o.browser = false
         } else if a == "-h" || a == "--help" {
             o.help = true
         } else if a.starts_with("-") {
@@ -211,7 +219,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Proc
     let proxy = std.sys.Env.var("OPENPANAMA_PROXY") ?? ""
     let insecure = opts.insecure
     let doh = opts.doh
-    let status = provide { std.tasks.PoolTasks, Fetcher.Curl(timeout, proxy, insecure, doh) } {
+    let reader = opts.reader
+    let browser = opts.browser
+    let status = provide { std.tasks.PoolTasks, Fetcher.Curl(timeout, proxy, insecure, doh, reader, browser) } {
         run(opts)
     }
     status

@@ -71,6 +71,112 @@ pub fn join_url(base: str, path: str) -> str {
     }
 }
 
+fn starts_with_bytes(v: [u8], i: u64, pat: str) -> bool {
+    let p = std.bytes.of_str(pat)
+    let pv = p.view_of()
+    if i + pv.len() > v.len() { return false }
+    for k in 0..pv.len() {
+        if v[i + k] != pv[k] { return false }
+    }
+    true
+}
+
+fn push_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 128 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 2048 {
+        out.push_byte((192 + (cp >> 6)).to_u8())
+        out.push_byte((128 + (cp & 63)).to_u8())
+    } else if cp < 65536 {
+        out.push_byte((224 + (cp >> 12)).to_u8())
+        out.push_byte((128 + ((cp >> 6) & 63)).to_u8())
+        out.push_byte((128 + (cp & 63)).to_u8())
+    } else {
+        out.push_byte((240 + (cp >> 18)).to_u8())
+        out.push_byte((128 + ((cp >> 12) & 63)).to_u8())
+        out.push_byte((128 + ((cp >> 6) & 63)).to_u8())
+        out.push_byte((128 + (cp & 63)).to_u8())
+    }
+}
+
+fn hex_val(b: u8) -> u32 {
+    if b >= 48 && b <= 57 { (b - 48).to_u32() } else if b >= 97 && b <= 102 { (b - 97 + 10).to_u32() } else if b >= 65 && b <= 70 { (b - 65 + 10).to_u32() } else { 0 }
+}
+
+/// Decode HTML entities (`&#8220;`, `&amp;`, ...) in titles from scraped HTML.
+pub fn html_unescape(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let v = b.view_of()
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < v.len() {
+        if v[i] == 38 && i + 3 < v.len() && v[i + 1] == 35 {
+            let j = i + 2
+            while j < v.len() && v[j] != 59 && j - i < 14 {
+                j += 1
+            }
+            if j < v.len() && v[j] == 59 {
+                let cp: u32 = 0u32
+                let ok = true
+                if v[i + 2] == 120 || v[i + 2] == 88 {
+                    let k = i + 3
+                    while k < j {
+                        cp = cp * 16 + hex_val(v[k])
+                        k += 1
+                    }
+                } else {
+                    let k = i + 2
+                    while k < j {
+                        if v[k] < 48 || v[k] > 57 { ok = false }
+                        cp = cp * 10 + (v[k] - 48).to_u32()
+                        k += 1
+                    }
+                }
+                if ok && cp > 0 && cp <= 1114111 {
+                    push_utf8(mut out, cp)
+                    i = j + 1
+                    continue
+                }
+            }
+        }
+        if v[i] == 38 {
+            if starts_with_bytes(v, i, "&amp;") { out.push_str("&"); i += 5; continue }
+            if starts_with_bytes(v, i, "&quot;") { out.push_str("\""); i += 6; continue }
+            if starts_with_bytes(v, i, "&apos;") { out.push_str("'"); i += 6; continue }
+            if starts_with_bytes(v, i, "&lt;") { out.push_str("<"); i += 4; continue }
+            if starts_with_bytes(v, i, "&gt;") { out.push_str(">"); i += 4; continue }
+            if starts_with_bytes(v, i, "&nbsp;") { out.push_str(" "); i += 6; continue }
+            if starts_with_bytes(v, i, "&hellip;") { out.push_str("…"); i += 8; continue }
+        }
+        out.push_byte(v[i])
+        i += 1
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Repair common UTF-8-read-as-Latin1 mojibake and collapse whitespace.
+fn clean_title(raw: str) -> str {
+    let t = html_unescape(raw).replace("\t", " ")
+    let fixed = t.replace("Ã©", "é").replace("Ã³", "ó").replace("Ã¡", "á").replace("Ãº", "ú").replace("Ã", "í").replace("Ã¨", "è").replace("Ã ", "à").replace("Ã²", "ò").replace("Ã¹", "ù").replace("Ã¬", "ì").replace("Ã§", "ç").replace("Ã±", "ñ").replace("â€™", "’").replace("â€œ", "“").replace("â€“", "–").replace("â€”", "—")
+    let fb = std.bytes.of_str(fixed)
+    let fv = fb.view_of()
+    let out = std.bytes.Bytes.new()
+    let prev_space = false
+    for i in 0..fv.len() {
+        let c = fv[i]
+        let is_space = c == 32 || c == 9 || c == 10 || c == 13
+        if is_space {
+            if !prev_space { out.push_byte(32) }
+            prev_space = true
+        } else {
+            out.push_byte(c)
+            prev_space = false
+        }
+    }
+    let cleaned = out.to_str() ?? ""
+    cleaned.trim().clone()
+}
+
 fn compile(rx: str) -> Result<regex.Matcher, str> {
     match try regex.Matcher.compile(rx, regex.CompileOptions {}) {
         .Ok(m) => .Ok(m),
@@ -163,7 +269,7 @@ pub fn search_source(src: Source, q: str, lang: str) -> Outcome needs { Fetcher 
             if link.len() == 0 {
                 link = magnet.clone()
             }
-            hits.push(Hit { title: title_raw.trim().clone(), link, magnet })
+            hits.push(Hit { title: clean_title(title_raw), link, magnet })
         }
         if hits.len() > 0 {
             return Outcome { name: src.name.clone(), ok: true, mirror: mirror.clone(), search_url: url, hits, note: "" }
